@@ -23,6 +23,12 @@ import { bindReq, myReq } from "./reqs.js";
 import { mySections } from "./sec.js";
 import { supCard } from "./lead.js";
 import "./money.js";
+// الأرقام العربية ٠-٩ والفارسية تتحول إلى إنجليزية فور كتابتها أو لصقها في أي خانة، قبل أن يقرأها أي كود آخر
+addEventListener("input", e => {
+  const x = e.target, v = x?.value; if (!/^(INPUT|TEXTAREA)$/.test(x?.tagName) || !/[٠-٩۰-۹]/.test(v)) return;
+  let a = null, b = null; try { a = x.selectionStart; b = x.selectionEnd; } catch {}
+  x.value = v.replace(/[٠-٩۰-۹]/g, d => d.charCodeAt(0) & 15); if (a != null) try { x.setSelectionRange(a, b); } catch {}
+}, true);
 const LS = { g: k => { try { return localStorage.getItem(k); } catch { return null; } }, s: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 
 page("mine", "التزامي كمشرفة", async r => {
