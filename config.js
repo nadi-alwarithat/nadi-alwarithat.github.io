@@ -1,0 +1,2 @@
+// إعدادات ربط الموقع بمشروع Firebase الخاص بنادي الوارثات. هذه القيم عامة بطبيعتها، والحماية في firestore.rules
+export const FIREBASE_CONFIG = { apiKey: "AIzaSyDCm78mZSl4CBbNIDxQFsYzSj9roHdvWis", authDomain: "nadi-alwarithat.firebaseapp.com", projectId: "nadi-alwarithat", storageBucket: "nadi-alwarithat.firebasestorage.app", messagingSenderId: "705753779084", appId: "1:705753779084:web:a5565421dab17419f8e4a9" };

@@ -1,0 +1,388 @@
+rules_version = '2';
+// قواعد حماية قاعدة بيانات نادي الوارثات التربوي
+// الأساس: كل شعبة في مسارها، ولا يدخله إلا مشرفها وطلابها والإدارة
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function userRef() { return /databases/$(db)/documents/users/$(request.auth.uid); }
+    function hasUser() { return signedIn() && exists(userRef()); }
+    function myNum() { return get(userRef()).data.num; }
+    function meRef() { return /databases/$(db)/documents/people/$(myNum()); }
+    function roles() { return get(meRef()).data.get('roles', []); }
+    function role(r) { return hasUser() && (r in roles() || 'admin' in roles()); }
+    function mgr() { return role('manager'); }
+    function media() { return hasUser() && 'media' in roles(); }
+    function seeAll() { return hasUser() && roles().hasAny(['admin', 'manager', 'owner']); }
+    function sec(s) { return get(/databases/$(db)/documents/sections/$(s)).data; }
+    function staffOf(d) {
+      return hasUser() && d.get('open', false) == true
+        && (myNum() in d.get('staff', [])
+            || (d.get('sub', {}).get('num', '') == myNum()
+                && request.time.toMillis() >= d.sub.a && request.time.toMillis() < d.sub.z));
+    }
+    function sup(s) { return staffOf(sec(s)); }
+    // المدير لا يعدّل عمل المشرف إلا بسجل تصحيح كتب فيه السبب خلال الساعات الأخيرة
+    function fixDoc(s) { return get(/databases/$(db)/documents/sections/$(s)/fix/$(N().fix)).data; }
+    function fixed(s) { return mgr() && N().get('fix', '') != '' && fixDoc(s).by == myNum() && request.time.toMillis() - fixDoc(s).at.toMillis() < 10800000; }
+    function stu(s) { return hasUser() && get(meRef()).data.get('sec', '') == s; }
+    function N() { return request.resource.data; }
+    function only(k) { return N().diff(resource.data).affectedKeys().hasOnly(k); }
+    function txt(k, n) { return N().get(k, '') is string && N().get(k, '').size() <= n; }
+
+    // التعبئة: لليوم نفسه وضمن الوقت، بساعة الخادم وتوقيت عمّان. ce وقت الإغلاق بالدقائق، وقد يكون في اليوم التالي
+    function ownKey(id) { return hasUser() && id.matches('^(final|[0-9]+)_' + myNum() + '$'); }
+    function dayMs(dn) { return request.time.toMillis() - (dn * 86400000 - 10800000); }
+    function canFill(c, id) {
+      return N().keys().hasOnly(['num', 'dn', 'a', 'at']) && N().num == myNum() && N().dn is int && id == string(N().dn) + '_' + myNum()
+        && N().a is string && N().a.size() <= 8000 && N().at == request.time
+        && c.vis == true && c.get('done', false) != true && N().dn >= c.fd && N().dn <= c.td
+        && dayMs(N().dn) >= c.o * 60000 && dayMs(N().dn) < c.ce * 60000
+        && get(/databases/$(db)/documents/terms/$(c.term)).data.get('comps', true) == true
+        && get(meRef()).data.status in ['مستمرة', 'مستجدة'];
+    }
+    function staffMark(id, k) {
+      return N().keys().hasOnly(['num', 'dn', k, 'at', 'by']) && id == string(N().dn) + '_' + N().num && N().by == myNum() && N().at == request.time
+        && N().get(k, 0) is string && N().get(k, '').size() <= 8000;
+    }
+    match /settings/{id} {
+      allow get: if id == 'reg' || hasUser();
+      allow list: if hasUser();
+      allow write: if role('admin') || (id == 'reg' && mgr());
+    }
+    match /meta/{id} {
+      allow read, write: if mgr() || role('reg');
+    }
+
+    // ---------- الأشخاص ----------
+    // الأدوار يعدّلها مدير النظام فقط، ولا أحد يعطي نفسه أو غيره صلاحية
+    match /people/{num} {
+      allow get: if hasUser() && (myNum() == num || seeAll() || role('reg') || role('finance'));
+      allow list: if seeAll() || role('reg') || role('finance');
+      allow create: if role('admin') || ((mgr() || role('reg')) && N().get('roles', []).size() == 0 && (mgr() || N().type == 'stu'));
+      allow update: if role('admin')
+        || (mgr() && !N().diff(resource.data).affectedKeys().hasAny(['roles']))
+        || (role('reg') && resource.data.type == 'stu' && !N().diff(resource.data).affectedKeys().hasAny(['roles', 'type']));
+      allow delete: if role('admin');
+    }
+    // الرقم الوطني وتاريخ الميلاد والسكن: صاحبها والإدارة، ولا يراها المشرف
+    match /private/{num} {
+      allow get: if hasUser() && myNum() == num;
+      allow read: if seeAll() || role('reg');
+      allow write: if mgr() || role('reg');
+    }
+
+    // طلب تعديل البيانات: يكتبه صاحبه لنفسه، ولا يتغير شيء حتى يعتمده التسجيل أو المدير
+    match /reqs/{num} {
+      function ct(k, n) { return N().ch.get(k, '') is string && N().ch.get(k, '').size() <= n; }
+      function judge() { return mgr() || (role('reg') && resource.data.type == 'stu'); }
+      allow get: if hasUser() && myNum() == num;
+      allow read: if seeAll() || (role('reg') && resource.data.type == 'stu');
+      allow create, update: if hasUser() && myNum() == num && N().num == num && N().st == 'new' && N().at == request.time
+        && N().type == get(meRef()).data.type && N().keys().hasOnly(['num', 'type', 'ch', 'st', 'at']) && N().ch is map && N().ch.size() > 0
+        && N().ch.keys().hasOnly(['name', 'grade', 'school', 'city', 'phone', 'who', 'phone2', 'spec', 'job'])
+        && ct('name', 80) && ct('grade', 30) && ct('school', 80) && ct('city', 80) && ct('phone', 20) && ct('who', 20) && ct('phone2', 20) && ct('spec', 80) && ct('job', 80);
+      allow update: if judge() && resource.data.st == 'new' && N().st in ['ok', 'no'] && only(['st', 'why', 'by', 'done']) && txt('why', 160) && N().by == myNum();
+      allow delete: if hasUser() && myNum() == num && resource.data.st == 'new';
+    }
+
+    // ---------- الحسابات ----------
+    function numRef(n) { return /databases/$(db)/documents/numbers/$(n); }
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || mgr());
+      allow list: if mgr();
+      allow create: if signedIn() && request.auth.uid == uid && N().keys().hasOnly(['num', 'key', 'at'])
+        && exists(/databases/$(db)/documents/activations/$(N().key))
+        && get(/databases/$(db)/documents/activations/$(N().key)).data.num == N().num
+        && request.auth.token.email == 'm' + N().num + 'r' + string(get(numRef(N().num)).data.gen) + '@nadi-alwarithat.app';
+      allow delete: if mgr();
+    }
+    match /numbers/{num} {
+      allow get: if true;
+      allow list: if seeAll() || role('reg');
+      allow create: if mgr() || role('reg');
+      allow update: if mgr() || (hasUser() && myNum() == num && only(['on']));
+      allow delete: if role('admin');
+    }
+    match /activations/{key} {
+      allow get: if true;
+      allow write: if mgr() || role('reg');
+      allow list: if role('admin');
+    }
+
+    // ---------- طلبات التسجيل ----------
+    // باب التسجيل يفتحه المدير ويغلقه من إعدادات الفصل
+    function regRefS() { return /databases/$(db)/documents/settings/reg; }
+    function regOpen() { return !exists(regRefS()) || get(regRefS()).data.open == true; }
+    match /apps/{id} {
+      allow create: if regOpen() && N().st == 'new' && N().at == request.time
+        && N().keys().hasOnly(['name', 'dob', 'idk', 'nid', 'grade', 'school', 'city', 'phone', 'who', 'phone2', 'key', 'st', 'at'])
+        && N().name is string && N().name.size() > 5 && txt('name', 80) && txt('dob', 10) && txt('idk', 20) && txt('nid', 20)
+        && txt('grade', 30) && txt('school', 80) && txt('city', 80) && txt('phone', 20) && txt('who', 20) && txt('phone2', 20)
+        && N().key is string && N().key.matches('^[0-9a-f]{64}$');
+      allow read: if seeAll() || role('reg');
+      allow update, delete: if mgr() || role('reg');
+    }
+    match /appStatus/{key} {
+      allow get: if true;
+      allow create: if key.matches('^[0-9a-f]{64}$') && N().keys().hasOnly(['st', 'at']) && N().st == 'new' && N().at == request.time;
+      allow create, update, delete: if mgr() || role('reg');
+    }
+
+    // ---------- الفصول والشعب ----------
+    // خطة الفصل العامة
+    match /plans/{t} {
+      allow read: if hasUser();
+      allow write: if mgr();
+    }
+    match /terms/{t} {
+      allow read: if hasUser();
+      allow write: if mgr();
+    }
+    match /sections/{s} {
+      allow get: if seeAll() || role('reg') || role('finance') || role('media') || stu(s) || staffOf(resource.data);
+      allow list: if seeAll() || role('reg') || role('finance') || role('media')
+        || (hasUser() && resource.data.open == true && (myNum() in resource.data.staff || resource.data.sub.num == myNum()));
+      allow create, delete: if mgr();
+      // المشرف يغيّر جدول شعبته ورابطها فقط
+      allow update: if mgr() || (staffOf(resource.data) && myNum() in resource.data.sups && only(['days', 'link', 'place', 'map']));
+
+      // اللقاءات والمهام: مستند واحد لكل شعبة
+      match /x/{d} {
+        // التشيك (run) للمشرف والإدارة فقط، والتصوير (photo وshoot) لهما وللإعلام. لا يقرؤها الطالب وأهله
+        allow read: if seeAll() || sup(s) || (stu(s) && !(d in ['run', 'photo', 'shoot']))
+          || (d == 'meets' && (role('finance') || role('media'))) // المالية لحساب المنسحب، والإعلام لجدول التصوير
+          || (d in ['photo', 'shoot'] && role('media'));
+        // التشيك لمشرف الشعبة، وقرار التصوير للإعلام، والباقي للمشرف والمدير
+        allow create, update: if (d == 'run' && (sup(s) || fixed(s)))
+          || (d == 'shoot' && (media() || fixed(s)))
+          || (!(d in ['run', 'shoot']) && (mgr() || sup(s)));
+        allow delete: if mgr();
+      }
+      // سجل الطالب في الشعبة: حضوره ومهامه
+      match /st/{num} {
+        allow get: if seeAll() || role('finance') || (stu(s) && myNum() == num) || sup(s) || (hasUser() && myNum() == num);
+        allow list: if seeAll() || sup(s);
+        allow create, delete: if mgr() || role('reg');
+        // الحضور والمهام والتسميع (r وk وq) لمشرف الشعبة. ويصحّحها المدير بسبب، أو عند نقل الطالب
+        allow update: if (mgr() && (!N().diff(resource.data).affectedKeys().hasAny(['r', 'k', 'q'])
+              || N().diff(resource.data).affectedKeys().hasAny(['on', 'out']) || sup(s) || fixed(s)))
+          || (role('reg') && only(['name', 'grade', 'phone', 'on']))
+          // من خرج من الشعبة يبقى سجله للاطلاع، ولا يغيّره مشرفها
+          || (sup(s) && resource.data.get('on', true) != false && only(['r', 'k', 'q', 'last']))
+          // الطالب يعلّم مهمته «أتممتها» فقط، ولا يعتمدها ولا يغيّر ما اعتمده المشرف
+          || (stu(s) && myNum() == num && only(['k', 'last'])
+              && N().k.diff(resource.data.get('k', {})).affectedKeys().hasOnly([N().last])
+              && N().k.get(N().last, '') in ['', 'done'] && resource.data.get('k', {}).get(N().last, '') != 'ok');
+      }
+      // تصحيحات المدير: يراها المشرف، ولا تُعدَّل بعد كتابتها
+      match /fix/{id} {
+        allow read: if seeAll() || sup(s);
+        allow create: if mgr() && N().by == myNum() && N().at == request.time && N().why is string && N().why.size() >= 3 && txt('why', 160)
+          && N().keys().hasOnly(['k', 'ref', 't', 'why', 'by', 'n', 'd', 'at']);
+        allow delete: if role('admin');
+      }
+      match /notes/{id} {
+        allow read: if seeAll() || sup(s) || (stu(s) && resource.data.num == myNum() && resource.data.vis == 'out');
+        allow create: if (mgr() || sup(s)) && N().by == myNum() && txt('t', 600);
+        allow update, delete: if mgr() || (sup(s) && resource.data.by == myNum());
+      }
+      // إعلانات الشعبة
+      match /ann/{id} {
+        allow read: if seeAll() || role('media') || stu(s) || sup(s);
+        allow create: if mgr() || role('media') || (sup(s) && N().by == myNum());
+        allow update, delete: if mgr() || role('media') || (sup(s) && resource.data.by == myNum());
+      }
+      // مسابقات الشعبة: يديرها مشرفها
+      match /comps/{cid} {
+        function cRef() { return /databases/$(db)/documents/sections/$(s)/comps/$(cid); }
+        function C() { return get(cRef()).data; }
+        function runs() { return mgr() || sup(s); }
+        function inIt() { return stu(s); }
+        allow read: if seeAll() || runs() || (inIt() && resource.data.vis == true);
+        allow create, update, delete: if runs();
+        match /fills/{id} {
+          allow get: if seeAll() || runs() || ownKey(id);
+          allow list: if seeAll() || runs();
+          allow create, update: if (runs() && staffMark(id, 'a'))
+            || (inIt() && ownKey(id) && canFill(C(), id)
+              && !(exists(/databases/$(db)/documents/sections/$(s)/comps/$(cid)/flags/$(myNum())) && get(/databases/$(db)/documents/sections/$(s)/comps/$(cid)/flags/$(myNum())).data.k == 'out')
+              && (C().join != 'opt' || exists(/databases/$(db)/documents/sections/$(s)/comps/$(cid)/joins/$(myNum()))));
+          allow delete: if runs() && C().st == 'del';
+        }
+        match /rates/{id} {
+          allow get: if seeAll() || runs() || ownKey(id);
+          allow list: if seeAll() || runs();
+          allow create, update: if runs() && staffMark(id, 'r');
+          allow delete: if runs() && C().st == 'del';
+        }
+        match /flags/{num} {
+          allow get: if seeAll() || runs() || (hasUser() && myNum() == num);
+          allow list: if seeAll() || runs();
+          allow write: if runs();
+        }
+        match /joins/{num} {
+          allow get: if seeAll() || runs() || (hasUser() && myNum() == num);
+          allow list: if seeAll() || runs();
+          allow create: if inIt() && myNum() == num && C().vis == true && C().join == 'opt' && C().get('done', false) != true
+            && N().keys().hasOnly(['at']) && N().at == request.time;
+          allow delete: if runs();
+        }
+        // المنشور للطلاب: لا يُقرأ قبل وقت الإعلان
+        match /rank/{id} {
+          allow get: if seeAll() || runs() || (inIt() && C().vis == true && resource.data.pub <= request.time.toMillis());
+          allow list, write: if runs();
+        }
+        match /mine/{id} {
+          allow get: if seeAll() || runs() || (ownKey(id) && C().vis == true && resource.data.pub <= request.time.toMillis());
+          allow list, write: if runs();
+        }
+        match /pts/{id} { allow read: if seeAll() || runs(); allow write: if runs(); }
+        match /priv/{id} { allow read: if seeAll() || runs(); allow write: if runs(); }
+        match /log/{id} { allow read: if seeAll() || runs(); allow create: if runs() && N().by == myNum() && N().at == request.time; allow delete: if runs() && C().st == 'del'; }
+      }
+      // رسائل الأهل للمشرف
+      match /msgs/{id} {
+        allow read: if seeAll() || sup(s) || (hasUser() && resource.data.num == myNum());
+        allow create: if stu(s) && N().num == myNum() && N().at == request.time && N().t is string && txt('t', 600)
+          && N().keys().hasOnly(['num', 'name', 't', 'at']);
+        allow update: if (mgr() || sup(s)) && only(['seen', 're', 'reBy', 'reAt']) && txt('re', 600);
+        allow delete: if mgr();
+      }
+    }
+    // رسائل الأهل للإدارة: لا يراها المشرف
+    match /msgs/{id} {
+      allow read: if seeAll() || (hasUser() && resource.data.num == myNum());
+      allow create: if hasUser() && N().num == myNum() && N().at == request.time && N().t is string && txt('t', 600)
+        && N().keys().hasOnly(['num', 'name', 't', 'at']);
+      allow update: if mgr() && only(['seen', 're', 'reBy', 'reAt']) && txt('re', 600);
+      allow delete: if mgr();
+    }
+    // حضور المشرفين: تسجّله الإدارة، ويراه صاحبه
+    match /staffAtt/{id} {
+      allow read: if seeAll();
+      allow get: if hasUser() && id.matches('^[a-z0-9]+_' + myNum() + '$');
+      allow write: if mgr();
+    }
+
+    // ---------- المالية ----------
+    match /fees/{id} {
+      allow read: if seeAll() || role('finance') || (hasUser() && resource.data.num == myNum());
+      allow create: if role('finance') || (mgr() && N().paid == 0);
+      allow update: if role('finance') || (mgr() && only(['due', 'name'])); // المدير يغيّر المهلة مع إعدادات الفصل
+      allow delete: if role('finance');
+    }
+    match /pays/{id} {
+      allow read: if seeAll() || role('finance') || (hasUser() && resource.data.num == myNum());
+      allow write: if role('finance');
+    }
+    match /fund/{id} {
+      // مالية النشاط تُقفل بعد ترحيل صافيها إلى الصندوق (cl في النشاط)
+      function free(d) { return d.get('act', '') == '' || d.get('net', false) == true || get(/databases/$(db)/documents/acts/$(d.act)).data.get('cl', '') == ''; }
+      allow read: if seeAll() || role('finance');
+      allow create: if role('finance') && free(N());
+      allow update: if role('finance') && free(resource.data) && free(N());
+      allow delete: if role('finance') && free(resource.data);
+    }
+
+    // ---------- مسابقات النادي: يديرها المدير ----------
+    match /comps/{cid} {
+      function cRef() { return /databases/$(db)/documents/comps/$(cid); }
+      function C() { return get(cRef()).data; }
+      function runs() { return mgr(); }
+      function inIt() { return hasUser() && get(meRef()).data.type == 'stu' && get(meRef()).data.get('sec', '') != ''; }
+      allow read: if seeAll() || runs() || (hasUser() && resource.data.vis == true);
+      allow create, update, delete: if runs();
+      match /fills/{id} {
+        allow get: if seeAll() || runs() || ownKey(id);
+        allow list: if seeAll() || runs();
+        allow create, update: if (runs() && staffMark(id, 'a'))
+          || (inIt() && ownKey(id) && canFill(C(), id)
+            && !(exists(/databases/$(db)/documents/comps/$(cid)/flags/$(myNum())) && get(/databases/$(db)/documents/comps/$(cid)/flags/$(myNum())).data.k == 'out')
+            && (C().join != 'opt' || exists(/databases/$(db)/documents/comps/$(cid)/joins/$(myNum()))));
+        allow delete: if runs() && C().st == 'del';
+      }
+      match /rates/{id} {
+        allow get: if seeAll() || runs() || ownKey(id);
+        allow list: if seeAll() || runs();
+        allow create, update: if runs() && staffMark(id, 'r');
+        allow delete: if runs() && C().st == 'del';
+      }
+      match /flags/{num} {
+        allow get: if seeAll() || runs() || (hasUser() && myNum() == num);
+        allow list: if seeAll() || runs();
+        allow write: if runs();
+      }
+      match /joins/{num} {
+        allow get: if seeAll() || runs() || (hasUser() && myNum() == num);
+        allow list: if seeAll() || runs();
+        allow create: if inIt() && myNum() == num && C().vis == true && C().join == 'opt' && C().get('done', false) != true
+          && N().keys().hasOnly(['at']) && N().at == request.time;
+        allow delete: if runs();
+      }
+      // المنشور للطلاب: لا يُقرأ قبل وقت الإعلان
+      match /rank/{id} {
+        allow get: if seeAll() || runs() || (inIt() && C().vis == true && resource.data.pub <= request.time.toMillis());
+        allow list, write: if runs();
+      }
+      match /mine/{id} {
+        allow get: if seeAll() || runs() || (ownKey(id) && C().vis == true && resource.data.pub <= request.time.toMillis());
+        allow list, write: if runs();
+      }
+      match /pts/{id} { allow read: if seeAll() || runs(); allow write: if runs(); }
+      match /priv/{id} { allow read: if seeAll() || runs(); allow write: if runs(); }
+      match /log/{id} { allow read: if seeAll() || runs(); allow create: if runs() && N().by == myNum() && N().at == request.time; allow delete: if runs() && C().st == 'del'; }
+    }
+
+    // ---------- الأنشطة ----------
+    // n عدد المقاعد المحجوزة: لا يزيد إلا مع تسجيل مؤكد في اللحظة نفسها، ولا يتجاوز السعة
+    match /acts/{a} {
+      function actRef() { return /databases/$(db)/documents/acts/$(a); }
+      function regRef() { return /databases/$(db)/documents/acts/$(a)/reg/$(myNum()); }
+      function act() { return get(actRef()).data; }
+      function had() { return exists(regRef()) && get(regRef()).data.st == 'ok'; }
+      function live() { return act().st == 'open' && request.time.toMillis() <= act().z; }
+      allow read: if hasUser();
+      allow create, delete: if mgr();
+      allow update: if (mgr() && !N().diff(resource.data).affectedKeys().hasAny(['cl'])) || (role('finance') && only(['cl'])) || (hasUser() && only(['n'])
+        && ((N().n == resource.data.n + 1 && (resource.data.cap == 0 || N().n <= resource.data.cap) && !had() && getAfter(regRef()).data.st == 'ok')
+          || (N().n == resource.data.n - 1 && had() && getAfter(regRef()).data.st == 'out')));
+      match /reg/{num} {
+        function mine() { return hasUser() && myNum() == num; }
+        function place() {
+          return (N().st == 'ok' && !had() && getAfter(actRef()).data.n == act().n + 1)
+            || (N().st == 'wait' && !had())
+            || (N().st == 'out' && (!had() || getAfter(actRef()).data.n == act().n - 1));
+        }
+        allow read: if seeAll() || role('finance');
+        allow get: if mine();
+        allow create: if mgr() || (mine() && live() && N().keys().hasOnly(['num', 'name', 'sec', 'st', 'at']) && N().at == request.time
+          && N().num == num && get(meRef()).data.type == 'stu' && N().name == get(meRef()).data.name && N().sec == get(meRef()).data.sec && place());
+        allow update: if mgr() || (role('finance') && only(['paid']))
+          || (mine() && live() && only(['st', 'at', 'sec', 'name']) && N().sec == get(meRef()).data.sec && N().name == get(meRef()).data.name && place())
+          || (mine() && act().st == 'done' && resource.data.get('came', false) == true && only(['rate', 'say']) && N().rate in [1, 2, 3, 4, 5] && txt('say', 400));
+        allow delete: if mgr();
+      }
+    }
+
+    // ---------- الإعلانات ----------
+    match /ann/{id} {
+      allow read: if hasUser();
+      allow write: if role('media') || mgr();
+    }
+
+    // استعادة نسخة احتياطية: مدير النظام فقط
+    // ما عدا عمل المشرفين (x وst وfix): له قواعده في الشعبة، ولا يُكتب إلا بسبب
+    match /{c}/{all=**} {
+      allow read, write: if role('admin') && c != 'sections';
+    }
+    match /sections/{s}/{c}/{all=**} {
+      allow read, write: if role('admin') && !(c in ['x', 'st', 'fix']);
+    }
+
+    // ---------- سجل العمليات الحساسة ----------
+    match /audit/{id} {
+      allow create: if hasUser() && N().by == myNum() && N().at == request.time && txt('t', 200);
+      allow read, delete: if role('admin');
+    }
+  }
+}
