@@ -39,10 +39,10 @@ function lines(x, blocks, W, P, k, all) {
   return R;
 }
 async function head(x, W, P, k, title, sub) {
-  const h = 200 * k, [mark, fe] = await Promise.all([im("mark-cream.svg"), im("flora.svg")]), g = x.createLinearGradient(W, 0, 0, h);
-  g.addColorStop(0.3, "#50184f"); g.addColorStop(1, "#3a0f3a"); x.fillStyle = g; x.fillRect(0, 0, W, h);
-  x.save(); x.beginPath(); x.rect(0, 0, W, h); x.clip(); x.globalAlpha = 0.13; x.drawImage(fe, W * 0.3, -90 * k, 210 * k, 393 * k); x.restore(); x.drawImage(mark, P, 38 * k, 215 * k, 121 * k);
-  x.fillStyle = "#fff6f0"; x.textAlign = "right"; let z = 46; do x.font = `700 ${Math.round(z * k)}px ${FF}`; while (x.measureText(title).width > W - 2 * P - 245 * k && (z -= 2) > 24); x.fillText(title, W - P, 94 * k); x.font = `500 ${Math.round(28 * k)}px ${FF}`; x.fillText(cut(x, sub, W - 2 * P - 245 * k), W - P, 146 * k);
+  const h = 200 * k, mark = await im("mark.svg"), S = 215 * k;
+  x.fillStyle = "#fff6f0"; x.fillRect(0, 0, W, h); x.fillStyle = "#cca083"; x.fillRect(0, h - 7 * k, W, 7 * k);
+  x.drawImage(mark, P, 34 * k, S, (S * mark.height) / mark.width);
+  x.fillStyle = "#50184f"; x.textAlign = "right"; let z = 46; do x.font = `700 ${Math.round(z * k)}px ${FF}`; while (x.measureText(title).width > W - 2 * P - 245 * k && (z -= 2) > 24); x.fillText(title, W - P, 94 * k); x.fillStyle = "#6b5069"; x.font = `500 ${Math.round(28 * k)}px ${FF}`; x.fillText(cut(x, sub, W - 2 * P - 245 * k), W - P, 146 * k);
   return h;
 }
 const paper = (W, H) => { const c = document.createElement("canvas"); c.width = W; c.height = Math.ceil(H); const x = c.getContext("2d"); x.fillStyle = "#fffdfe"; x.fillRect(0, 0, W, H); x.direction = "rtl"; return [c, x]; };

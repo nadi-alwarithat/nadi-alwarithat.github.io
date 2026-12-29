@@ -14,12 +14,12 @@ export async function cardData(p, num) {
   const role = stu ? "طالبة" + (p.grade ? "، الصف " + p.grade : "") : (p.roles || []).map(k => ROLES[k]?.[0]).concat(mine.length ? "مشرفة" : []).filter(Boolean).join("، ") || "مشرفة", j = /^(\d{4})-(\d\d)/.exec(p.joined || "");
   return { num, name: p.name, role, rows: [sec && ["الشعبة", sec.name], sec?.supNames && ["المشرفة", sec.supNames], mine.length && [mine.length > 1 ? "الشعب" : "الشعبة", mine.map(s => s.name).join("، "), 1], term && ["الفصل", term.name.replace(/^الفصل /, "")], j && ["تاريخ الانضمام", `${+j[2]}/${j[1]}`]].filter(Boolean) };
 }
-export const cardHTML = d => `<div class="mc" role="img" aria-label="بطاقة ${esc(d.name)}، الرقم ${d.num}">${ENG}${ENG2}<i class="mch"></i><img src="mark-cream.svg" alt=""><p class="mcc">نادي الوارثات التربوي</p><div class="mcn"><b>${esc(d.name)}</b><span>${esc(d.role)}</span></div><div class="mcf"><div class="mci"><small>رقمك في نادي الوارثات</small><b><bdi>${d.num}</bdi></b></div>${d.rows.map(([a, b, w]) => `<div ${w ? 'class="w"' : ""}><small>${a}</small><b>${esc(b)}</b></div>`).join("")}</div></div>`;
+export const cardHTML = d => `<div class="mc" role="img" aria-label="بطاقة ${esc(d.name)}، الرقم ${d.num}">${ENG}${ENG2}<div class="mct"><i class="mch"></i><img src="mark.svg" alt=""><p class="mcc">نادي الوارثات التربوي</p><svg viewBox="0 0 480 57" preserveAspectRatio="none"><path fill="#cca083" d="M0 1V9C50 47 200 33 240 57C280 33 430 47 480 9V1Z"/><path fill="#fff6f0" d="M0-9V0C44 38 200 26 240 50C280 26 436 38 480 0V-9Z"/></svg></div><div class="mcn"><b>${esc(d.name)}</b><span>${esc(d.role)}</span></div><div class="mcf"><div class="mci"><small>رقمك في نادي الوارثات</small><b><bdi>${d.num}</bdi></b></div>${d.rows.map(([a, b, w]) => `<div ${w ? 'class="w"' : ""}><small>${a}</small><b>${esc(b)}</b></div>`).join("")}</div></div>`;
 
 // ---------- الصورة المحفوظة ----------
 export async function cardImage(d) {
   await fonts();
-  const [mark, fe] = await Promise.all([im("mark-cream.svg"), im("flora.svg")]), k = 3.6, W = 1080, FF = '"IBM Plex Sans Arabic", sans-serif';
+  const [mark, fe] = await Promise.all([im("mark.svg"), im("flora.svg")]), k = 3.6, W = 1080, FF = '"IBM Plex Sans Arabic", sans-serif';
   const c = document.createElement("canvas"), x = c.getContext("2d"); c.width = W; c.height = 10;
   const F = (w, s) => (x.font = `${w} ${s * k}px ${FF}`), wrap = (t, w) => { const o = []; let l = ""; for (const q of String(t).split(" ")) { const n = l ? l + " " + q : q; if (l && x.measureText(n).width > w * k) { o.push(l); l = q; } else l = n; } o.push(l); return o; };
   F(700, 22); const N = wrap(d.name, 264); F(600, 14); const R = wrap(d.role, 236); F(700, 15);
@@ -27,15 +27,18 @@ export async function cardImage(d) {
   const cells = []; let y = 0, col = 0, h = 0;
   for (const [a, b, w] of d.rows) { const L = wrap(b, w ? 264 : 124), hh = 20 + L.length * 21; if (w && col) { y += h + 9; col = 0; h = 0; } cells.push({ a, L, X: w || !col ? 282 : 145, y }); h = Math.max(h, hh); if (w || col) { y += h + 9; col = 0; h = 0; } else col = 1; }
   if (col) y += h + 9;
-  const top = 212 + N.length * 31 + R.length * 21 + 40, foot = 13 + 45 + 9 + y + 8, H = Math.max(476, top + foot), T = H - foot;
+  const top = 236 + N.length * 31 + R.length * 21 + 40, foot = 13 + 45 + 9 + y + 8, H = Math.max(510, top + foot), T = H - foot;
   c.height = Math.ceil(H * k); const S1 = v => v * k;
   const g = x.createLinearGradient(W * 0.8, 0, W * 0.2, S1(T)); g.addColorStop(0, "#6b2a69"); g.addColorStop(0.55, "#50184f"); g.addColorStop(1, "#3c103b"); x.fillStyle = g; x.fillRect(0, 0, W, S1(T));
   const eng = (X, Y, w, r, flip, a) => { x.save(); x.beginPath(); x.rect(0, 0, W, S1(T)); x.clip(); x.globalAlpha = a; x.translate(S1(X + w / 2), S1(Y + (w * 250) / 134 / 2)); if (flip) x.scale(-1, 1); x.rotate((r * Math.PI) / 180); x.drawImage(fe, S1(-w / 2), S1((-w * 250) / 134 / 2), S1(w), S1((w * 250) / 134)); x.restore(); };
   eng(-96, -64, 330, 8, 0, 0.12); eng(174, 200, 230, 10, 1, 0.07);
-  x.fillStyle = "#f1e6ee"; x.beginPath(); x.roundRect(S1(121), S1(15), S1(58), S1(11), S1(5.5)); x.fill();
+  // أعلى البطاقة فاتح وعليه الشعار بألوانه الأصلية، وحافته صفحتا الكتاب
+  const page = (y, d, c) => { const X = v => (v / 480) * W, Y = v => S1(y + (v * 26) / 57); x.fillStyle = c; x.beginPath(); x.moveTo(0, 0); x.lineTo(0, Y(d ? 9 : 0)); if (d) { x.bezierCurveTo(X(50), Y(47), X(200), Y(33), X(240), Y(57)); x.bezierCurveTo(X(280), Y(33), X(430), Y(47), X(480), Y(9)); } else { x.bezierCurveTo(X(44), Y(38), X(200), Y(26), X(240), Y(50)); x.bezierCurveTo(X(280), Y(26), X(436), Y(38), X(480), Y(0)); } x.lineTo(W, 0); x.fill(); };
+  page(200, 1, "#cca083"); page(200, 0, "#fff6f0");
+  x.fillStyle = "#e6d6de"; x.beginPath(); x.roundRect(S1(121), S1(15), S1(58), S1(11), S1(5.5)); x.fill();
   x.drawImage(mark, S1((300 - MW) / 2), S1(44), S1(MW), S1((MW * mark.height) / mark.width));
-  x.direction = "rtl"; x.textAlign = "center"; x.fillStyle = "#fff6f0"; F(600, 15); x.fillText("نادي الوارثات التربوي", W / 2, S1(184));
-  let q = 184 + (T - 184 - (N.length * 31 + R.length * 21 + 18)) / 2; F(700, 22); N.forEach((t, i) => x.fillText(t, W / 2, S1(q + 23 + i * 31))); q += N.length * 31 + 7;
+  x.direction = "rtl"; x.textAlign = "center"; x.fillStyle = "#50184f"; F(600, 15); x.fillText("نادي الوارثات التربوي", W / 2, S1(186)); x.fillStyle = "#fff6f0";
+  let q = 224 + (T - 224 - (N.length * 31 + R.length * 21 + 18)) / 2; F(700, 22); N.forEach((t, i) => x.fillText(t, W / 2, S1(q + 23 + i * 31))); q += N.length * 31 + 7;
   F(600, 14); const pw = Math.max(...R.map(t => x.measureText(t).width)) + S1(28), ph = R.length * 21 + 7; x.fillStyle = "#fff6f02b"; x.beginPath(); x.roundRect((W - pw) / 2, S1(q), pw, S1(ph), S1(Math.min(15, ph / 2))); x.fill(); x.fillStyle = "#fff6f0"; R.forEach((t, i) => x.fillText(t, W / 2, S1(q + 19 + i * 21)));
   x.fillStyle = "#fff6f0"; x.fillRect(0, S1(T), W, S1(foot)); x.fillStyle = "#50184f"; x.textAlign = "right"; F(400, 14); x.globalAlpha = 0.85; x.fillText("رقمك في نادي الوارثات", S1(282), S1(T + 35)); x.globalAlpha = 1;
   x.save(); x.direction = "ltr"; x.textAlign = "left"; F(700, 29); if ("letterSpacing" in x) x.letterSpacing = "10px"; x.fillText(d.num, S1(18), S1(T + 40)); x.restore(); x.globalAlpha = 0.2; x.fillRect(S1(18), S1(T + 53), S1(264), 3); x.globalAlpha = 1;
