@@ -6,13 +6,15 @@ import { cardData, cardHTML } from "./card.js";
 import { $, $$, actKey, appKey, emailFor, esc, normId, pad4 } from "./util.js";
 import { busy, check, dobShow, field, toast, vals } from "./ui.js";
 const { HTML, calm, play, done, quick } = window.__st; // اللقطة في stage.js
-const EYE = '<svg viewBox="0 0 24 24"><path d="M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE = '<svg viewBox="0 0 24 24"><path d="M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="sl" d="M4 4l16 16"/></svg>';
 export const PW = [["8 أحرف أو أكثر", p => p.length >= 8], ["حرف كبير A-Z", p => /[A-Z]/.test(p)], ["حرف صغير a-z", p => /[a-z]/.test(p)], ["رمز خاص !@#$", p => /[^A-Za-z0-9\s]/.test(p)]];
 export function pwFields(r) {
   $$("input[type=password]", r).forEach(i => {
     const w = document.createElement("div"); w.className = "pw"; i.dir = "ltr"; i.replaceWith(w); w.append(i);
     w.insertAdjacentHTML("beforeend", `<button type="button" aria-label="إظهار كلمة السر">${EYE}</button>`);
-    w.lastChild.onclick = () => (i.type = i.type === "password" ? "text" : "password");
+    // العين مشطوبة ما دامت الكلمة مخفية، ومفتوحة عند إظهارها. وتعود مخفية عند الإرسال
+    const b = w.lastChild, show = v => { i.type = v ? "text" : "password"; b.classList.toggle("on", v); b.setAttribute("aria-label", v ? "إخفاء كلمة السر" : "إظهار كلمة السر"); };
+    b.onpointerdown = e => e.preventDefault(); b.onclick = () => show(i.type === "password"); i.form?.addEventListener("submit", () => show(false));
   });
   const u = $(".rules", r), n = r.querySelector('[name="pw"]');
   if (u) n.addEventListener("input", () => [...u.children].forEach((li, k) => li.classList.toggle("ok", PW[k][1](n.value))));
